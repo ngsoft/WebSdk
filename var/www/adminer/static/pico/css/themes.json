@@ -1,0 +1,82 @@
+{
+  "default": [
+    "pico.css",
+    "pico.min.css"
+  ],
+  "amber": [
+    "pico.amber.css",
+    "pico.amber.min.css"
+  ],
+  "blue": [
+    "pico.blue.css",
+    "pico.blue.min.css"
+  ],
+  "cyan": [
+    "pico.cyan.css",
+    "pico.cyan.min.css"
+  ],
+  "fuchsia": [
+    "pico.fuchsia.css",
+    "pico.fuchsia.min.css"
+  ],
+  "green": [
+    "pico.green.css",
+    "pico.green.min.css"
+  ],
+  "grey": [
+    "pico.grey.css",
+    "pico.grey.min.css"
+  ],
+  "indigo": [
+    "pico.indigo.css",
+    "pico.indigo.min.css"
+  ],
+  "jade": [
+    "pico.jade.css",
+    "pico.jade.min.css"
+  ],
+  "lime": [
+    "pico.lime.css",
+    "pico.lime.min.css"
+  ],
+  "orange": [
+    "pico.orange.css",
+    "pico.orange.min.css"
+  ],
+  "pink": [
+    "pico.pink.css",
+    "pico.pink.min.css"
+  ],
+  "pumpkin": [
+    "pico.pumpkin.css",
+    "pico.pumpkin.min.css"
+  ],
+  "purple": [
+    "pico.purple.css",
+    "pico.purple.min.css"
+  ],
+  "red": [
+    "pico.red.css",
+    "pico.red.min.css"
+  ],
+  "sand": [
+    "pico.sand.css",
+    "pico.sand.min.css"
+  ],
+  "slate": [
+    "pico.slate.css",
+    "pico.slate.min.css"
+  ],
+  "violet": [
+    "pico.violet.css",
+    "pico.violet.min.css"
+  ],
+  "yellow": [
+    "pico.yellow.css",
+    "pico.yellow.min.css"
+  ],
+  "zinc": [
+    "pico.zinc.css",
+    "pico.zinc.min.css"
+  ]
+}

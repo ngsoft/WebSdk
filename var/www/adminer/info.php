@@ -108,7 +108,11 @@ if (PHP_VERSION_ID < 80000) {
 
 $logo = "./static/images/php.svg";
 $link = "https://www.php.net/releases/" . str_replace(".", "_", PHP_VERSION);
-if (PHP_VERSION_ID >= 80500) {
+
+if (PHP_VERSION_ID >= 80600) {
+    $logo = "./static/images/php8.6.svg";
+    $link = "https://www.php.net/releases/8.6";
+} elseif (PHP_VERSION_ID >= 80500) {
     $logo = "./static/images/php8.5.svg";
     $link = "https://www.php.net/releases/8.5";
 } elseif (PHP_VERSION_ID >= 80400) {

@@ -19,7 +19,7 @@ Serveurs et bases de données :
 
 Langages et outils :
 
-- [Php](https://www.php.net/) 5.6 / 7.4 / 8.2 / 8.4 / 8.5
+- [Php](https://www.php.net/) 5.6 / 7.4 / 8.2 / 8.4 / 8.5 / 8.6
 
 - [PEAR / PECL](https://pear.php.net/) (exécutés dans un environnement php5.6)
 
@@ -143,6 +143,7 @@ composer7.4 # va exécuter composer dans un environnement 7.4
 composer8.2
 composer8.4
 composer8.5
+composer8.6
 ```
 
 Vous pouvez aussi charger les librairies installées en utilisant `composer global require` :

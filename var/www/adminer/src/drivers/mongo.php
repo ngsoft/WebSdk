@@ -64,7 +64,10 @@ if (isset($_GET['mongo']))
             {
                 try
                 {
-                    return $this->_link->executeCommand($db, new \MongoDB\Driver\Command($command));
+                    return adminer()->executeQuery("{$db}.runCommand(" . json_encode($command) . ')', function () use ($db, $command)
+                    {
+                        return $this->_link->executeCommand($db, new \MongoDB\Driver\Command($command));
+                    });
                 } catch (\Exception $e)
                 {
                     $this->error = $e->getMessage();
@@ -76,7 +79,10 @@ if (isset($_GET['mongo']))
             {
                 try
                 {
-                    $results             = $this->_link->executeBulkWrite($namespace, $bulk);
+                    $results             = adminer()->executeQuery("{$namespace}.bulkWrite(" . $bulk->count() . ' operations)', function () use ($namespace, $bulk)
+                    {
+                        return $this->_link->executeBulkWrite($namespace, $bulk);
+                    });
                     $this->affected_rows = $results->{$counter}();
                     return true;
                 } catch (\Exception $e)
@@ -99,7 +105,7 @@ if (isset($_GET['mongo']))
 
             public function quote($string)
             {
-                return json_encode($string, 256); // 256 - JSON_UNESCAPED_UNICODE available since PHP 5.4
+                return json_encode($string, JSON_UNESCAPED_UNICODE);
             }
         }
 
@@ -127,7 +133,7 @@ if (isset($_GET['mongo']))
                             : (is_a($val, 'MongoDB\BSON\UTCDatetime') ? $val->toDateTime()->format('Y-m-d H:i:s')
                             : (is_a($val, 'MongoDB\BSON\Binary') ? $val->getData() // ! allow downloading
                             : (is_a($val, 'MongoDB\BSON\Regex') ? "{$val}"
-                            : (is_object($val) || is_array($val) ? json_encode($val, 256) // 256 - JSON_UNESCAPED_UNICODE available since PHP 5.4
+                            : (is_object($val) || is_array($val) ? json_encode($val, JSON_UNESCAPED_UNICODE)
                             : $val))))); // MongoMinKey, MongoMaxKey
                     }
                     $this->rows[] = $row;
@@ -285,32 +291,69 @@ if (isset($_GET['mongo']))
             return $toArray[0]->n;
         }
 
+        /** Convert the condition created by where() and selectSearchProcess() to a filter.
+         * @param mixed $queryWhere
+         *
+         * @return null|mixed[] null if the condition is not understood
+         */
         function sql_query_where_parser($queryWhere)
         {
-            $queryWhere = preg_replace('~^\s*WHERE\s*~', '', $queryWhere);
+            $queryWhere = preg_replace('~^\s*WHERE\s+~', '', $queryWhere);
+            $offset     = 0;
+            $return     = where_parse($queryWhere, $offset);
+            return $offset == strlen($queryWhere) ? $return : null;
+        }
 
-            while ('(' == $queryWhere[0])
+        /** Parse conditions joined by AND or OR, the values are JSON strings which can contain the operators and parentheses.
+         * @param mixed $query
+         * @param mixed $offset
+         *
+         * @return null|mixed[]
+         */
+        function where_parse($query, &$offset)
+        {
+            $type  = '';
+            $parts = [];
+
+            while (true)
             {
-                $queryWhere = preg_replace('~^\((.*)\)$~', '$1', $queryWhere);
+                if ('(' == substr($query, $offset, 1))
+                {
+                    ++$offset;
+                    $part = where_parse($query, $offset);
+
+                    if (')' != substr($query, $offset, 1))
+                    {
+                        return null;
+                    }
+                    ++$offset;
+                } else
+                {
+                    if ( ! preg_match('~(?:[^"()]|\(\w+\)|"(?:[^"\\\]|\\\.)*+")+?(?=\s+(?:AND|OR)\s|\)|\z)~A', $query, $match, 0, $offset)) // \(\w+\) - operators like (f)=
+                    {return null;
+                    }
+                    $offset += strlen($match[0]);
+                    $part = where_condition(trim($match[0]));
+                }
+
+                if (null === $part)
+                {
+                    return null;
+                }
+                $parts[] = $part;
+
+                if ( ! preg_match('~\s+(AND|OR)\s+~A', $query, $match, 0, $offset))
+                {
+                    break;
+                }
+
+                if ($type && $type != $match[1]) // mixed AND and OR without parentheses
+                {return null;
+                }
+                $type    = $match[1];
+                $offset += strlen($match[0]);
             }
-
-            $wheres     = explode(' AND ', $queryWhere);
-            $wheresOr   = explode(') OR (', $queryWhere);
-            $where      = [];
-
-            foreach ($wheres as $whereStr)
-            {
-                $where[] = trim($whereStr);
-            }
-
-            if (1 == count($wheresOr))
-            {
-                $wheresOr = [];
-            } elseif (count($wheresOr) > 1)
-            {
-                $where = [];
-            }
-            return where_to_query($where, $wheresOr);
+            return 1 == count($parts) ? $parts[0] : ['$' . strtolower($type) => $parts];
         }
 
         /** Get value from an expression created by Db::quote().
@@ -328,79 +371,62 @@ if (isset($_GET['mongo']))
             return json_last_error() ? null : $return;
         }
 
-        function where_to_query(array $whereAnd = [], array $whereOr = [])
+        /** @param list<string> $where conditions joined by AND, a condition which is not understood is ignored */
+        function where_to_query(array $where = [])
         {
             $data = [];
 
-            foreach (['and' => $whereAnd, 'or' => $whereOr] as $type => $where)
+            foreach ($where as $expression)
             {
-                if (is_array($where))
+                $condition = where_condition($expression);
+
+                if (null !== $condition)
                 {
-                    foreach ($where as $expression)
-                    {
-                        list($col, $op, $val) = explode(' ', $expression, 3);
-                        $val                  = unquote($val);
-
-                        if ('_id' == $col && preg_match('~^(MongoDB\\\BSON\\\ObjectID)\("(.+)"\)$~', $val, $match))
-                        {
-                            list(, $class, $val) = $match;
-                            $val                 = new $class($val);
-                        }
-
-                        if ( ! in_array($op, adminer()->operators()))
-                        {
-                            continue;
-                        }
-
-                        if (preg_match('~^\(f\)(.+)~', $op, $match))
-                        {
-                            $val = (float) $val;
-                            $op  = $match[1];
-                        } elseif (preg_match('~^\(date\)(.+)~', $op, $match))
-                        {
-                            $dateTime = new \DateTime($val);
-                            $val      = new \MongoDB\BSON\UTCDatetime($dateTime->getTimestamp() * 1000);
-                            $op       = $match[1];
-                        }
-
-                        switch ($op)
-                        {
-                            case '=':
-                                $op = '$eq';
-                                break;
-                            case '!=':
-                                $op = '$ne';
-                                break;
-                            case '>':
-                                $op = '$gt';
-                                break;
-                            case '<':
-                                $op = '$lt';
-                                break;
-                            case '>=':
-                                $op = '$gte';
-                                break;
-                            case '<=':
-                                $op = '$lte';
-                                break;
-                            case 'regex':
-                                $op = '$regex';
-                                break;
-                            default:
-                                continue 2;
-                        }
-
-                        if ('and' == $type)
-                        {
-                            $data['$and'][] = [$col => [$op => $val]];
-                        } elseif ('or' == $type)
-                        {
-                            $data['$or'][] = [$col => [$op => $val]];
-                        }
-                    }
+                    $data['$and'][] = $condition;
                 }
             }
             return $data;
+        }
+
+        /** Convert one condition "column operator value" to a filter.
+         * @param mixed $expression
+         *
+         * @return null|mixed[] null if the condition is not understood
+         */
+        function where_condition($expression)
+        {
+            $operators              = implode('|', array_map('preg_quote', adminer()->operators()));
+
+            if ( ! preg_match("~^(.+?) ({$operators}) (\"(?:[^\"\\\\]|\\\\.)*+\")\$~s", $expression, $match))
+            {
+                return null;
+            }
+            list(, $col, $op, $val) = $match;
+            $val                    = unquote($val);
+
+            if ( ! is_string($val))
+            {
+                return null;
+            }
+
+            if ('_id' == $col && preg_match('~^(MongoDB\\\BSON\\\ObjectID)\("(.+)"\)$~', $val, $match))
+            {
+                list(, $class, $val) = $match;
+                $val                 = new $class($val);
+            }
+
+            if (preg_match('~^\(f\)(.+)~', $op, $match))
+            {
+                $val = (float) $val;
+                $op  = $match[1];
+            } elseif (preg_match('~^\(date\)(.+)~', $op, $match))
+            {
+                $dateTime = new \DateTime($val);
+                $val      = new \MongoDB\BSON\UTCDatetime($dateTime->getTimestamp() * 1000);
+                $op       = $match[1];
+            }
+            $ops                    = ['=' => '$eq', '!=' => '$ne', '>' => '$gt', '<' => '$lt', '>=' => '$gte', '<=' => '$lte', 'regex' => '$regex'];
+            return isset($ops[$op]) ? [$col => [$ops[$op] => $val]] : null;
         }
     }
 
@@ -477,10 +503,11 @@ if (isset($_GET['mongo']))
 
             try
             {
-                return new Result($this->conn->_link->executeQuery(
-                    $this->conn->_db_name . ".{$table}",
-                    new \MongoDB\Driver\Query($where, $options)
-                ));
+                $namespace = $this->conn->_db_name . ".{$table}";
+                return new Result(adminer()->executeQuery("{$namespace}.find(" . json_encode($where) . ', ' . json_encode($options) . ')', function () use ($namespace, $where, $options)
+                {
+                    return $this->conn->_link->executeQuery($namespace, new \MongoDB\Driver\Query($where, $options));
+                }));
             } catch (\Exception $e)
             {
                 $this->conn->error = $e->getMessage();
@@ -492,6 +519,11 @@ if (isset($_GET['mongo']))
         {
             $db           = $this->conn->_db_name;
             $where        = sql_query_where_parser($queryWhere);
+
+            if (null === $where) // ignoring a part of the condition would modify other documents
+            {$this->conn->error = "Unsupported condition: {$queryWhere}";
+                return false;
+            }
             $bulk         = new \MongoDB\Driver\BulkWrite([]);
 
             if (isset($set['_id']))
@@ -526,6 +558,12 @@ if (isset($_GET['mongo']))
         {
             $db    = $this->conn->_db_name;
             $where = sql_query_where_parser($queryWhere);
+
+            if (null === $where)
+            {
+                $this->conn->error = "Unsupported condition: {$queryWhere}";
+                return false;
+            }
             $bulk  = new \MongoDB\Driver\BulkWrite([]);
             $bulk->delete($where, ['limit' => $limit]);
             return $this->conn->executeBulkWrite("{$db}.{$table}", $bulk, 'getDeletedCount');

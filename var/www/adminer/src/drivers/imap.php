@@ -46,7 +46,8 @@ if (isset($_GET['imap']))
                 if (preg_match('~DELETE FROM "(.+?)"~', $query))
                 {
                     preg_match_all('~"uid" = (\d+)~', $query, $matches);
-                    return imap_delete($this->imap, implode(',', $matches[1]), FT_UID);
+                    $uids = implode(',', $matches[1]);
+                    return $this->request('imap_delete', [$uids, FT_UID], $uids);
                 }
 
                 if (preg_match('~^SELECT COUNT\(\*\)\sFROM "(.+?)"~s', $query, $match))
@@ -58,11 +59,11 @@ if (isset($_GET['imap']))
                 if (preg_match('~^SELECT (.+)\sFROM "(.+?)"(?:\sWHERE "uid" = (\d+))?.*?(?:\sLIMIT (\d+)(?:\sOFFSET (\d+))?)?~s', $query, $match))
                 {
                     list(, $columns, $table, $uid, $limit, $offset) = $match;
-                    imap_reopen($this->imap, $this->mailbox . $table);
+                    $this->request('imap_reopen', [$this->mailbox . $table], $table);
 
                     if ($uid)
                     {
-                        $return = [(array) imap_fetchstructure($this->imap, $uid, FT_UID)];
+                        $return = [(array) $this->request('imap_fetchstructure', [$uid, FT_UID], $uid)];
                     } else
                     {
                         $count   = imap_num_msg($this->imap);
@@ -72,7 +73,7 @@ if (isset($_GET['imap']))
                         $columns = ('*' == $columns ? $fields : array_flip(explode(', ', $columns)));
                         $empty   = array_fill_keys(array_keys($fields), null);
 
-                        foreach (imap_fetch_overview($this->imap, $range) as $row)
+                        foreach ($this->request('imap_fetch_overview', [$range], $range) as $row)
                         {
                             // imap_utf8 doesn't work with some strings
                             $row->subject = iconv_mime_decode($row->subject, 2, 'utf-8');
@@ -100,7 +101,7 @@ if (isset($_GET['imap']))
                 {
                     $return = [];
 
-                    foreach (imap_list($this->imap, $this->mailbox, '*') as $val)
+                    foreach ($this->request('imap_list', [$this->mailbox, '*'], '*') as $val)
                     {
                         $return[substr($val, strlen($this->mailbox))] = 'table';
                     }
@@ -114,7 +115,7 @@ if (isset($_GET['imap']))
                 {
                     return ['Name' => $name];
                 }
-                $return = imap_status($this->imap, $this->mailbox . $name, SA_ALL);
+                $return = $this->request('imap_status', [$this->mailbox . $name, SA_ALL], $name);
                 return [
                     'Name'           => $name,
                     'Rows'           => $return->messages,
@@ -126,17 +127,32 @@ if (isset($_GET['imap']))
 
             public function create($name)
             {
-                return imap_createmailbox($this->imap, $this->mailbox . $name);
+                return $this->request('imap_createmailbox', [$this->mailbox . $name], $name);
             }
 
             public function drop($name)
             {
-                return imap_deletemailbox($this->imap, $this->mailbox . $name);
+                return $this->request('imap_deletemailbox', [$this->mailbox . $name], $name);
             }
 
             public function expunge()
             {
-                return imap_expunge($this->imap);
+                return $this->request('imap_expunge');
+            }
+
+            /** Call an IMAP function communicating with the server.
+             * @param list<mixed> $args        arguments following the connection
+             * @param mixed       $function
+             * @param mixed       $description
+             *
+             * @return mixed
+             */
+            private function request($function, array $args = [], $description = '')
+            {
+                return adminer()->executeQuery(rtrim("{$function} {$description}"), function () use ($function, $args)
+                {
+                    return call_user_func_array($function, array_merge([$this->imap], $args));
+                });
             }
         }
 

@@ -30,6 +30,58 @@ if (isset($_GET['clickhouse']))
 
             public function rootQuery($db, $query)
             {
+                return adminer()->executeQuery($query, function () use ($db, $query)
+                {
+                    return $this->execute($db, $query);
+                });
+            }
+
+            public function query($query, $unbuffered = false)
+            {
+                if (preg_match('~^\s*USE\s+(`(?:``|[^`])+`|[A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$~i', $query, $match))
+                {
+                    $this->_db = idf_unescape($match[1]);
+                    return true;
+                }
+                return $this->rootQuery($this->_db, $query);
+            }
+
+            public function attach(array $server, $username, $password)
+            {
+                $scheme              = ($server['scheme'] ?: 'http');
+                // the path is used by a reverse proxy
+                $this->url           = "{$scheme}://" . url_host($server['host']) . ':' . ($server['port'] ?: ('https' == $scheme ? 8443 : 8123)) . rtrim($server['path'], '/');
+                $this->authorization = base64_encode("{$username}:{$password}");
+                $return              = $this->query('SELECT version()');
+
+                if ( ! $return)
+                {
+                    return $this->error;
+                }
+                $row                 = $return->fetch_row();
+                $this->server_info   = ($row ? $row[0] : '');
+                return '';
+            }
+
+            public function select_db($database)
+            {
+                $this->_db = $database;
+                return true;
+            }
+
+            public function quote($string)
+            {
+                return "'" . strtr($string, self::$escapes) . "'";
+            }
+
+            /** Send the query to the server.
+             * @param mixed $db
+             * @param mixed $query
+             *
+             * @return bool|Result
+             */
+            private function execute($db, $query)
+            {
                 $this->error                           = '';
                 $this->errno                           = 0;
                 $this->affected_rows                   = 0;
@@ -104,44 +156,6 @@ if (isset($_GET['clickhouse']))
                 }
                 return new Result($return);
             }
-
-            public function query($query, $unbuffered = false)
-            {
-                if (preg_match('~^\s*USE\s+(`(?:``|[^`])+`|[A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$~i', $query, $match))
-                {
-                    $this->_db = idf_unescape($match[1]);
-                    return true;
-                }
-                return $this->rootQuery($this->_db, $query);
-            }
-
-            public function attach(array $server, $username, $password)
-            {
-                $scheme              = ($server['scheme'] ?: 'http');
-                // the path is used by a reverse proxy
-                $this->url           = "{$scheme}://" . url_host($server['host']) . ':' . ($server['port'] ?: ('https' == $scheme ? 8443 : 8123)) . rtrim($server['path'], '/');
-                $this->authorization = base64_encode("{$username}:{$password}");
-                $return              = $this->query('SELECT version()');
-
-                if ( ! $return)
-                {
-                    return $this->error;
-                }
-                $row                 = $return->fetch_row();
-                $this->server_info   = ($row ? $row[0] : '');
-                return '';
-            }
-
-            public function select_db($database)
-            {
-                $this->_db = $database;
-                return true;
-            }
-
-            public function quote($string)
-            {
-                return "'" . strtr($string, self::$escapes) . "'";
-            }
         }
 
         class Result
@@ -167,7 +181,7 @@ if (isset($_GET['clickhouse']))
                         $row[$key] = (
                             null === $val || is_scalar($val)
                             ? $this->normalizeValue(json_scalar($val), $type)
-                            : json_encode_exact($val, 256 | 64) // JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES available since PHP 5.4
+                            : json_encode_exact($val, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                         );
                     }
                     $this->rows[] = $row;
@@ -479,7 +493,7 @@ JS;
 
     function idf_escape($idf)
     {
-        return '`' . str_replace('`', '``', $idf) . '`';
+        return '`' . str_replace(['\\', '`'], ['\\\\', '``'], $idf) . '`';
     }
 
     function table($idf)

@@ -168,17 +168,28 @@ if (isset($_GET['redis']))
         {
             $scheme   = $server['scheme'];
             $host     = ($scheme ? "{$scheme}://" : '') . ($server['host'] ?: '127.0.0.1');
-            $this->fp = @fsockopen($host, intval($server['port'] ?: 6379), $errno, $error);
+            $port     = intval($server['port'] ?: 6379);
+            // a failed TLS handshake leaves $error empty, its reason is in the first of the warnings
+            $warnings = php_errors(function () use ($host, $port, &$error)
+            {
+                $this->fp = fsockopen($host, $port, $errno, $error);
+            });
 
             if ( ! $this->fp)
             {
-                return $error;
+                return $error ?: ($warnings ? $warnings[0] : 'Unable to connect');
             }
-
             // PING verifies that a server without a password really doesn't require one
-            if ( ! $this->send('' != $password ? ['AUTH', $username, $password] : ['PING']))
+            $reply    = $this->send('' != $password ? ['AUTH', $username, $password] : ['PING']);
+
+            if ($reply !== ('' != $password ? 'OK' : 'PONG'))
             {
-                return $this->error;
+                $return = $this->error;
+                // any service can listen on the port, only Redis repeats the unknown option in the error
+                $probe  = rand_string();
+                return false === $reply && false === $this->send(['HELLO', '2', $probe]) && false !== strpos($this->error, $probe)
+                    ? $return
+                    : 'The server did not reply as Redis.';
             }
 
             if (DB == '' && preg_match('~redis_version:(.+)~', $this->send(['INFO', 'server']), $match))
@@ -242,27 +253,20 @@ if (isset($_GET['redis']))
          */
         public function sendMulti(array $commands)
         {
-            $cmd    = '';
+            $query = [];
 
             foreach ($commands as $args)
             {
-                $cmd .= '*' . count($args) . "\r\n";
-
-                foreach ($args as $arg)
+                if ('AUTH' == strtoupper($args[0]))
                 {
-                    $cmd .= '$' . strlen($arg) . "\r\n{$arg}\r\n";
+                    $args[count($args) - 1] = '***'; // the password
                 }
+                $query[] = format_command($args);
             }
-            error_clear_last(); // readError() reports only the errors of this command
-            fwrite($this->fp, $cmd);
-            $return = [];
-            $count  = count($commands);
-
-            for ($i = 0; $i < $count; ++$i)
+            return adminer()->executeQuery(implode("\n", $query), function () use ($commands)
             {
-                $return[] = $this->read(); // all replies must be read even after an error, otherwise the next command would get them
-            }
-            return $return;
+                return $this->pipeline($commands);
+            });
         }
 
         public function read()
@@ -324,6 +328,36 @@ if (isset($_GET['redis']))
                     $this->error = "Unknown response type: {$type}";
                     return false;
             }
+        }
+
+        /** Send the commands and read their replies.
+         * @param list<list<int|string>> $commands
+         *
+         * @return list<mixed>
+         */
+        private function pipeline(array $commands)
+        {
+            $cmd    = '';
+
+            foreach ($commands as $args)
+            {
+                $cmd .= '*' . count($args) . "\r\n";
+
+                foreach ($args as $arg)
+                {
+                    $cmd .= '$' . strlen($arg) . "\r\n{$arg}\r\n";
+                }
+            }
+            error_clear_last(); // readError() reports only the errors of this command
+            fwrite($this->fp, $cmd);
+            $return = [];
+            $count  = count($commands);
+
+            for ($i = 0; $i < $count; ++$i)
+            {
+                $return[] = $this->read(); // all replies must be read even after an error, otherwise the next command would get them
+            }
+            return $return;
         }
 
         /** Get the error of a failed read */

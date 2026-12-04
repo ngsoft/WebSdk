@@ -65,37 +65,10 @@ if (isset($_GET['igdb']))
 
             public function request($endpoint, $query, $method = 'POST')
             {
-                $context                 = stream_context_create(['http' => [
-                    'method'        => $method,
-                    'header'        => [
-                        'Content-Type: text/plain',
-                        "Client-ID: {$this->username}",
-                        "Authorization: Bearer {$this->token}",
-                    ],
-                    'content'       => $query,
-                    'ignore_errors' => true,
-                ]]);
-                list($response, $status) = get_url("https://api.igdb.com/v4/{$endpoint}", $context);
-                $return                  = json_decode($response, true);
-
-                if (200 != $status)
+                return adminer()->executeQuery("{$method} {$endpoint}: {$query}", function () use ($endpoint, $query, $method)
                 {
-                    if (is_array($return))
-                    {
-                        foreach (is_array($return[0]) ? $return : [$return] as $rows)
-                        {
-                            foreach ($rows as $key => $val)
-                            {
-                                $this->error .= '<b>' . h($key) . ':</b> ' . (is_url($val) ? '<a href="' . h($val) . '"' . target_blank() . '>' . h($val) . '</a>' : h($val)) . '<br>';
-                            }
-                        }
-                    } else
-                    {
-                        $this->error = htmlspecialchars(strip_tags($response), 0, null, false);
-                    }
-                    return false;
-                }
-                return $return;
+                    return $this->execute($endpoint, $query, $method);
+                });
             }
 
             public function query($query, $unbuffered = false)
@@ -145,6 +118,48 @@ if (isset($_GET['igdb']))
             public function quote($string)
             {
                 return $string;
+            }
+
+            /** Send the request to the API.
+             * @param mixed $endpoint
+             * @param mixed $query
+             * @param mixed $method
+             *
+             * @return array|false
+             */
+            private function execute($endpoint, $query, $method)
+            {
+                $context                 = stream_context_create(['http' => [
+                    'method'        => $method,
+                    'header'        => [
+                        'Content-Type: text/plain',
+                        "Client-ID: {$this->username}",
+                        "Authorization: Bearer {$this->token}",
+                    ],
+                    'content'       => $query,
+                    'ignore_errors' => true,
+                ]]);
+                list($response, $status) = get_url("https://api.igdb.com/v4/{$endpoint}", $context);
+                $return                  = json_decode($response, true);
+
+                if (200 != $status)
+                {
+                    if (is_array($return))
+                    {
+                        foreach (is_array($return[0]) ? $return : [$return] as $rows)
+                        {
+                            foreach ($rows as $key => $val)
+                            {
+                                $this->error .= '<b>' . h($key) . ':</b> ' . (is_url($val) ? '<a href="' . h($val) . '"' . target_blank() . '>' . h($val) . '</a>' : h($val)) . '<br>';
+                            }
+                        }
+                    } else
+                    {
+                        $this->error = htmlspecialchars(strip_tags($response), 0, null, false);
+                    }
+                    return false;
+                }
+                return $return;
             }
         }
 

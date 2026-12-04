@@ -26,6 +26,8 @@ if (isset($_GET['elastic']))
              */
             public function rootQuery($path, $content = null, $method = 'GET', $log = false)
             {
+                $query = "{$method} {$path}" . (null !== $content ? ': ' . json_encode($content) : '');
+
                 if ($log)
                 {
                     if ( ! Queries::$start)
@@ -33,51 +35,12 @@ if (isset($_GET['elastic']))
                         Queries::$start = microtime(true);
                     }
                     // the same format as in Driver::select(), queries() is not used because it would append the SQL delimiter
-                    Queries::$queries[] = "{$method} {$path}" . (null !== $content ? ': ' . json_encode($content) : '');
+                    Queries::$queries[] = $query;
                 }
-                list($file, $status, , $error) = get_url("{$this->url}/" . ltrim($path, '/'), stream_context_create([
-                    'ssl'  => $this->sslOptions(),
-                    'http' => [
-                        'method'          => $method,
-                        'content'         => null !== $content ? json_encode($content) : null,
-                        'header'          => null !== $content ? 'Content-Type: application/json' : [],
-                        'ignore_errors'   => 1,
-                        'follow_location' => 0,
-                        'max_redirects'   => 0,
-                    ],
-                ]));
-
-                if (false === $file)
+                return adminer()->executeQuery($query, function () use ($path, $content, $method)
                 {
-                    // $error is created by PHP, the response of the server is never printed
-                    $this->error = ($error ?: lang('Invalid server or credentials.'));
-                    return false;
-                }
-
-                $return                        = json_decode($file, true);
-
-                if (null === $return)
-                {
-                    $this->error = lang('Invalid server or credentials.');
-                    return false;
-                }
-
-                if (2 != $status[0])
-                {
-                    if (isset($return['error']['root_cause'][0]['type'])) // Elasticsearch and OpenSearch describe the errors created by themselves in this structure
-                    {$this->error = $return['error']['root_cause'][0]['type'] . ': ' . $return['error']['root_cause'][0]['reason'];
-                    } elseif ($this->server_info && isset($return['error']) && is_string($return['error']))
-                    {
-                        // the REST layer reports some errors as a plain string, which any other server can send too, so print it only once the server identified itself in attach()
-                        $this->error = $return['error'];
-                    } else
-                    {
-                        $this->error = lang('Invalid server or credentials.') . " HTTP {$status}";
-                    }
-                    return false;
-                }
-
-                return $return;
+                    return $this->execute($path, $content, $method);
+                });
             }
 
             /** Perform a GET request and cache its result.
@@ -141,6 +104,60 @@ if (isset($_GET['elastic']))
             public function quote($string)
             {
                 return $string;
+            }
+
+            /** Send the request to the server.
+             * @param mixed $path
+             * @param mixed $content
+             * @param mixed $method
+             *
+             * @return array|false
+             */
+            private function execute($path, $content, $method)
+            {
+                list($file, $status, , $error) = get_url("{$this->url}/" . ltrim($path, '/'), stream_context_create([
+                    'ssl'  => $this->sslOptions(),
+                    'http' => [
+                        'method'          => $method,
+                        'content'         => null !== $content ? json_encode($content) : null,
+                        'header'          => null !== $content ? 'Content-Type: application/json' : [],
+                        'ignore_errors'   => 1,
+                        'follow_location' => 0,
+                        'max_redirects'   => 0,
+                    ],
+                ]));
+
+                if (false === $file)
+                {
+                    // $error is created by PHP, the response of the server is never printed
+                    $this->error = ($error ?: lang('Invalid server or credentials.'));
+                    return false;
+                }
+
+                $return                        = json_decode($file, true);
+
+                if (null === $return)
+                {
+                    $this->error = lang('Invalid server or credentials.');
+                    return false;
+                }
+
+                if (2 != $status[0])
+                {
+                    if (isset($return['error']['root_cause'][0]['type'])) // Elasticsearch and OpenSearch describe the errors created by themselves in this structure
+                    {$this->error = $return['error']['root_cause'][0]['type'] . ': ' . $return['error']['root_cause'][0]['reason'];
+                    } elseif ($this->server_info && isset($return['error']) && is_string($return['error']))
+                    {
+                        // the REST layer reports some errors as a plain string, which any other server can send too, so print it only once the server identified itself in attach()
+                        $this->error = $return['error'];
+                    } else
+                    {
+                        $this->error = lang('Invalid server or credentials.') . " HTTP {$status}";
+                    }
+                    return false;
+                }
+
+                return $return;
             }
 
             /** Get SSL options for the stream context */

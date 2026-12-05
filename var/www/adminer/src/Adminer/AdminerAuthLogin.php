@@ -339,10 +339,11 @@ class AdminerAuthLogin extends Plugin
                 $heading
             );
 
-            // fix error max_input_var not set correctly
+            // Mid-form CSRF token (max_input_vars). Must be get_token()/input_token(),
+            // not raw $_SESSION['token'] — that broke login under Adminer 6.3.1+.
             if (isset($_SESSION['token']))
             {
-                $value .= sprintf('<input type="hidden" name="token" value="%s">', $_SESSION['token']);
+                $value .= input_token();
             }
         }
 
